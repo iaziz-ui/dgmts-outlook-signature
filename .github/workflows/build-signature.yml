@@ -19,16 +19,27 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify build environment
-        run: |
-          node --version
-          npm --version
-
       - name: Install build libraries
         run: |
           npm install --no-save @azure/msal-browser esbuild
 
-      - name: Verify build libraries
+      - name: Build DGMTS Signature V4
         run: |
-          npm list @azure/msal-browser esbuild
-          npx esbuild --version
+          npx esbuild signature-v4-source.js \
+            --bundle \
+            --platform=browser \
+            --format=iife \
+            --target=es2020 \
+            --outfile=dist/signature-v4.js
+
+      - name: Verify JavaScript
+        run: |
+          node --check dist/signature-v4.js
+          ls -lh dist/signature-v4.js
+
+      - name: Upload compiled signature
+        uses: actions/upload-artifact@v4
+        with:
+          name: DGMTS-Signature-V4
+          path: dist/signature-v4.js
+          if-no-files-found: error
