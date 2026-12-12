@@ -29,7 +29,7 @@ const CONFIG = {
         "www.dullesgeotechnical.com",
 
     logoUrl:
-        "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-geo5-logo-v2.png",
+        "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-geo5-logo-v3.png",
 
     logoWidth: 160,
 
