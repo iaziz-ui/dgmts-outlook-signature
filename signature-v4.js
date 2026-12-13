@@ -17627,6 +17627,9 @@
   var OIDC_DEFAULT_SCOPES2 = Constants_exports.OIDC_DEFAULT_SCOPES;
 
   // signature-v4-source.js
+  Office.onReady(function() {
+    console.log("DGMTS V4: Office.js initialized");
+  });
   var msalConfig = {
     auth: {
       clientId: "0b0dd6ea-a18d-43dc-8d31-bd0d445aae92",
