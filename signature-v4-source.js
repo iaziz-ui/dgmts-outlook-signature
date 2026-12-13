@@ -3,6 +3,10 @@ import {
     createNestablePublicClientApplication
 } from "@azure/msal-browser";
 
+Office.onReady(function () {
+    console.log("DGMTS V4: Office.js initialized");
+});
+
 /* =========================================
    DGMTS CORPORATE SIGNATURE V4
    Dynamic Microsoft 365 Employee Profile
