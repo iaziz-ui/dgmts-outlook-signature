@@ -663,10 +663,10 @@ async function onNewMessageCompose(event) {
 
             "DGMTS V4: Signature failed",
 
-            error.errorCode ||
-            error.code ||
-            error.name ||
-            "Unknown error"
+            error?.name || "Unknown error",
+            error?.errorCode || error?.code || "",
+            error?.message || "",
+            error?.stack || ""
         );
 
         /* Do not insert another employee's
