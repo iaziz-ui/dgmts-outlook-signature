@@ -17719,10 +17719,6 @@
       scopes: ["User.Read"],
       loginHint
     };
-    const account = msalInstance.getAccountByUsername(loginHint);
-    if (account) {
-      tokenRequest.account = account;
-    }
     const token = await msalInstance.acquireTokenSilent(
       tokenRequest
     );
