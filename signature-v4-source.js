@@ -168,12 +168,7 @@ async function getEmployeeProfile() {
         loginHint: loginHint
     };
 
-    const account =
-        msalInstance.getAccountByUsername(loginHint);
 
-    if (account) {
-        tokenRequest.account = account;
-    }
 
     const token =
         await msalInstance.acquireTokenSilent(
