@@ -17642,8 +17642,8 @@
     companyName: "Dulles Geotechnical and Material Testing Services Inc.",
     website: "https://www.dullesgeotechnical.com",
     websiteText: "www.dullesgeotechnical.com",
-    logoUrl: "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-geo5-logo-v3.png",
-    logoWidth: 160,
+    logoUrl: "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-logo-final.png",
+    logoWidth: 180,
     profileTimeout: 15e3,
     offices: [
       {
@@ -17846,8 +17846,8 @@
       'margin:2px 0 0 0;padding:0;">',
       "<tr>",
       /* Logo */
-      '<td width="160" valign="middle"',
-      ' style="width:160px;',
+      '<td width="180" valign="middle"',
+      ' style="width:180px;',
       "padding:0 10px 0 0;",
       "border-right:3px solid ",
       CONFIG.blue,
@@ -17857,8 +17857,8 @@
       '" width="',
       CONFIG.logoWidth,
       '" style="display:block;border:0;',
-      'width:160px;height:auto;"',
-      ' alt="DGMTS - GEO5 Authorized Partner">',
+      'width:180px;height:auto;"',
+      ' alt="DGMTS">',
       "</td>",
       /* Employee information */
       '<td valign="top"',
