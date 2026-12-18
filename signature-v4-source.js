@@ -1,4 +1,3 @@
-
 import {
     createNestablePublicClientApplication
 } from "@azure/msal-browser";
@@ -33,9 +32,9 @@ const CONFIG = {
         "www.dullesgeotechnical.com",
 
     logoUrl:
-        "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-geo5-logo-v3.png",
+        "https://iaziz-ui.github.io/dgmts-outlook-signature/dgmts-logo-final.png",
 
-    logoWidth: 160,
+    logoWidth: 180,
 
     profileTimeout: 15000,
 
@@ -432,9 +431,9 @@ function buildSignature(profile) {
 
         /* Logo */
 
-        '<td width="160" valign="middle"',
+        '<td width="180" valign="middle"',
 
-        ' style="width:160px;',
+        ' style="width:180px;',
         'padding:0 10px 0 0;',
         'border-right:3px solid ',
 
@@ -451,9 +450,9 @@ function buildSignature(profile) {
         CONFIG.logoWidth,
 
         '" style="display:block;border:0;',
-        'width:160px;height:auto;"',
+        'width:180px;height:auto;"',
 
-        ' alt="DGMTS - GEO5 Authorized Partner">',
+        ' alt="DGMTS">',
 
         '</td>',
 
