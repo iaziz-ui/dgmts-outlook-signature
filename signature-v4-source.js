@@ -43,25 +43,25 @@ const CONFIG = {
             city: "Chantilly",
             state: "VA",
             address:
-                "14155 Sullyfield Circle, Suite H, Chantilly, VA 20151"
-        },
-        {
-            city: "Washington",
-            state: "DC",
-            address:
-                "100 M Street SE, Suite 600, Washington, DC 20003"
-        },
-        {
-            city: "Upper Marlboro",
-            state: "MD",
-            address:
-                "1001 Prince George’s Blvd, Suite 800, Upper Marlboro, MD 20774"
+                "Chantilly, VA"
         },
         {
             city: "Hampton",
             state: "VA",
             address:
-                "2024 Exploration Way, Hampton, VA 23666"
+                "Hampton Roads, VA"
+        },
+        {
+            city: "Upper Marlboro",
+            state: "MD",
+            address:
+                "Upper Marlboro, MD"
+        },
+        {
+            city: "Washington",
+            state: "DC",
+            address:
+                "Washington, DC"
         }
     ],
 
@@ -388,7 +388,7 @@ function getOfficeAddresses(profile) {
 
         return escapeHtml(office.address);
 
-    }).join("<br>");
+    }).join(" | ");
 }
 
 /* =========================================
