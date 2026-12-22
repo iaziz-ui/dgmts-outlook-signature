@@ -1566,6 +1566,7 @@
     createRefreshTokenEntity: () => createRefreshTokenEntity,
     generateAppMetadataKey: () => generateAppMetadataKey,
     generateAuthorityMetadataExpiresAt: () => generateAuthorityMetadataExpiresAt,
+    getAccessTokenCacheKeyComponents: () => getAccessTokenCacheKeyComponents,
     isAccessTokenEntity: () => isAccessTokenEntity,
     isAppMetadataEntity: () => isAppMetadataEntity,
     isAuthorityMetadataEntity: () => isAuthorityMetadataEntity,
@@ -1579,6 +1580,106 @@
     updateAuthorityEndpointMetadata: () => updateAuthorityEndpointMetadata,
     updateCloudDiscoveryMetadata: () => updateCloudDiscoveryMetadata
   });
+
+  // node_modules/@azure/msal-common/dist-browser/request/ClaimsUtils.mjs
+  var ClaimsUtils_exports = {};
+  __export(ClaimsUtils_exports, {
+    DEFAULT_ID_TOKEN_CLAIMS: () => DEFAULT_ID_TOKEN_CLAIMS,
+    deepMergeClaims: () => deepMergeClaims,
+    getClientCapabilities: () => getClientCapabilities,
+    hasAdditionalClaims: () => hasAdditionalClaims,
+    isPlainObject: () => isPlainObject,
+    mergeClientCapabilities: () => mergeClientCapabilities,
+    parseClaims: () => parseClaims,
+    shouldSkipBrokerClaims: () => shouldSkipBrokerClaims
+  });
+  var DEFAULT_ID_TOKEN_CLAIMS = {
+    [ClaimsRequestKeys.SIGNIN_STATE]: { essential: false },
+    [ClaimsRequestKeys.LOGIN_HINT]: { essential: false },
+    [ClaimsRequestKeys.TENANT_REGION_SUB_SCOPE]: { essential: false }
+  };
+  function shouldSkipBrokerClaims(request) {
+    return !!(request.skipBrokerClaims && (request.embeddedClientId || request.extraParameters?.[BROKER_CLIENT_ID]));
+  }
+  function parseClaims(claims, correlationId = "") {
+    let parsed;
+    try {
+      parsed = JSON.parse(claims);
+    } catch {
+      throw createClientConfigurationError(invalidClaims, correlationId);
+    }
+    if (!isPlainObject(parsed)) {
+      throw createClientConfigurationError(invalidClaims, correlationId);
+    }
+    return parsed;
+  }
+  function isPlainObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function mergeClientCapabilities(claims, clientCapabilities, correlationId = "", request) {
+    if (!clientCapabilities?.length || request && shouldSkipBrokerClaims(request)) {
+      return claims;
+    }
+    const parsed = claims ? parseClaims(claims, correlationId) : {};
+    const access = parsed.access_token;
+    const capability = isPlainObject(access) ? access.xms_cc : void 0;
+    if (access !== void 0 && !isPlainObject(access) || capability !== void 0 && !isPlainObject(capability) || isPlainObject(capability) && capability.values !== void 0 && (!Array.isArray(capability.values) || capability.values.some((value) => typeof value !== "string"))) {
+      throw createClientConfigurationError(invalidClaims, correlationId);
+    }
+    return JSON.stringify({
+      ...parsed,
+      access_token: {
+        ...isPlainObject(access) ? access : {},
+        xms_cc: {
+          ...isPlainObject(capability) ? capability : {},
+          values: clientCapabilities
+        }
+      }
+    });
+  }
+  function deepMergeClaims(baseClaims, claimsToMerge) {
+    const merged = { ...baseClaims };
+    for (const [key, value] of Object.entries(claimsToMerge)) {
+      const baseValue = merged[key];
+      merged[key] = isPlainObject(baseValue) && isPlainObject(value) ? deepMergeClaims(baseValue, value) : value;
+    }
+    return merged;
+  }
+  function getClientCapabilities(claims, correlationId = "") {
+    const parsed = claims ? parseClaims(claims, correlationId) : {};
+    const access = parsed.access_token;
+    const capability = isPlainObject(access) ? access.xms_cc : void 0;
+    const values = isPlainObject(capability) ? capability.values : void 0;
+    if (values === void 0) {
+      return [];
+    }
+    if (!Array.isArray(values) || values.some((value) => typeof value !== "string")) {
+      throw createClientConfigurationError(invalidClaims, correlationId);
+    }
+    return [...new Set(values)].sort();
+  }
+  function hasAdditionalClaims(claims, correlationId = "") {
+    if (!claims?.trim()) {
+      return false;
+    }
+    const parsed = parseClaims(claims, correlationId);
+    const allowedSections = ["id_token", "access_token"];
+    if (Object.keys(parsed).some((key) => !allowedSections.includes(key))) {
+      return true;
+    }
+    const allowedAccessTokenKeys = ["xms_cc"];
+    const allowedIdTokenKeys = Object.keys(DEFAULT_ID_TOKEN_CLAIMS);
+    const sections = [
+      [parsed.access_token, allowedAccessTokenKeys],
+      [parsed.id_token, allowedIdTokenKeys]
+    ];
+    return sections.some(([section, allowedKeys]) => {
+      if (section === void 0) {
+        return false;
+      }
+      return !isPlainObject(section) || Object.keys(section).some((key) => !allowedKeys.includes(key));
+    });
+  }
 
   // node_modules/@azure/msal-common/dist-browser/utils/TimeUtils.mjs
   var TimeUtils_exports = {};
@@ -1788,10 +1889,18 @@
     }
     return [...attributeTokens].sort().join(" ");
   }
+  function getAccessTokenCacheKeyComponents(request) {
+    const attributeTokens = typeof request.attributeTokens === "string" ? request.attributeTokens : serializeAttributeTokens(request.attributeTokens);
+    return {
+      ...attributeTokens ? { attribute_tokens: attributeTokens } : {},
+      clientCapabilities: JSON.stringify(getClientCapabilities(request.claims, request.correlationId))
+    };
+  }
 
   // node_modules/@azure/msal-common/dist-browser/authority/Authority.mjs
   var Authority = class _Authority {
     constructor(authority, networkInterface, cacheManager, authorityOptions, logger, correlationId, performanceClient, managedIdentity) {
+      this.correlationId = correlationId;
       this.canonicalAuthority = authority;
       this._canonicalAuthority.validateAsUri();
       this.networkInterface = networkInterface;
@@ -1804,7 +1913,6 @@
       };
       this.logger = logger;
       this.performanceClient = performanceClient;
-      this.correlationId = correlationId;
       this.managedIdentity = managedIdentity || false;
       this.regionDiscovery = new RegionDiscovery(networkInterface, this.logger, this.performanceClient, this.correlationId);
     }
@@ -1852,6 +1960,9 @@
      * Sets canonical authority.
      */
     set canonicalAuthority(url) {
+      if (url && (url.includes("?") || url.includes("#"))) {
+        throw createClientConfigurationError(urlParseError, this.correlationId);
+      }
       this._canonicalAuthority = new UrlString(url, this.correlationId);
       this._canonicalAuthority.validateAsUri();
       this._canonicalAuthorityUrlComponents = null;
@@ -2279,14 +2390,21 @@
      * @param hasHardcodedMetadata boolean
      */
     async getCloudDiscoveryMetadataFromNetwork() {
-      const instanceDiscoveryEndpoint = `${AAD_INSTANCE_DISCOVERY_ENDPT}${this.canonicalAuthority}oauth2/v2.0/authorize`;
+      const authorizationEndpoint = encodeURIComponent(`${this.canonicalAuthority}oauth2/v2.0/authorize`);
+      const instanceDiscoveryEndpoint = `${AAD_INSTANCE_DISCOVERY_ENDPT}${authorizationEndpoint}`;
       const options = {};
       let match = null;
       try {
         const response = await this.networkInterface.sendGetRequestAsync(instanceDiscoveryEndpoint, options);
+        if (!(response.status >= 200 && response.status < 300)) {
+          return null;
+        }
         let typedResponseBody;
         let metadata;
         if (isCloudInstanceDiscoveryResponse(response.body)) {
+          if ("error" in response.body) {
+            return null;
+          }
           typedResponseBody = response.body;
           metadata = typedResponseBody.metadata;
           this.logger.verbosePii(`1vglyt ${typedResponseBody.tenant_discovery_endpoint}`, this.correlationId);
@@ -2299,14 +2417,19 @@
           }
           this.logger.warning(`0wchdm ${typedResponseBody.error}`, this.correlationId);
           this.logger.warning(`1s5mpv ${typedResponseBody.error_description}`, this.correlationId);
-          this.logger.warning("1yhqpw", this.correlationId);
-          metadata = [];
+          return null;
         } else {
           this.logger.error("0768g0", this.correlationId);
           return null;
         }
         this.logger.verbose("1lrobr", this.correlationId);
         match = getCloudDiscoveryMetadataFromNetworkResponse(metadata, this.hostnameAndPort);
+        if (!match) {
+          const endpoint = new URL(typedResponseBody.tenant_discovery_endpoint);
+          if (endpoint.protocol !== "https:" || endpoint.origin !== new URL(this.canonicalAuthority).origin || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+            return null;
+          }
+        }
       } catch (error) {
         if (error instanceof AuthError) {
           this.logger.error(`0vwhc7 ${error.errorCode} ${error.errorMessage}`, this.correlationId);
@@ -2889,9 +3012,11 @@
   function addSid(parameters, sid) {
     parameters.set(SID, sid);
   }
-  function addClaims(parameters, correlationId, claims, clientCapabilities, skipBrokerClaims, claimsToMerge) {
-    const configClaims = skipBrokerClaims && parameters.has(BROKER_CLIENT_ID) ? void 0 : clientCapabilities;
-    const mergedClaims = buildMergedClaims(claims, configClaims, correlationId, claimsToMerge);
+  function addClaims(parameters, correlationId, claims, clientCapabilities, skipBrokerClaims, claimsToMerge, brokerRequest) {
+    const mergedClaims = buildMergedClaims(claims, clientCapabilities, correlationId, claimsToMerge, brokerRequest ?? {
+      skipBrokerClaims,
+      embeddedClientId: parameters.get(BROKER_CLIENT_ID)
+    });
     parameters.set(CLAIMS, mergedClaims);
   }
   function addCorrelationId(parameters, correlationId) {
@@ -2991,41 +3116,7 @@
       }
     });
   }
-  var DEFAULT_ID_TOKEN_CLAIMS = {
-    [ClaimsRequestKeys.SIGNIN_STATE]: { essential: false },
-    [ClaimsRequestKeys.LOGIN_HINT]: { essential: false },
-    [ClaimsRequestKeys.TENANT_REGION_SUB_SCOPE]: {
-      essential: false
-    }
-  };
-  function parseClaims(claims, correlationId = "") {
-    let parsed;
-    try {
-      parsed = JSON.parse(claims);
-    } catch (e) {
-      throw createClientConfigurationError(invalidClaims, correlationId);
-    }
-    if (!isPlainObject(parsed)) {
-      throw createClientConfigurationError(invalidClaims, correlationId);
-    }
-    return parsed;
-  }
-  function isPlainObject(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-  }
-  function deepMergeClaims(baseClaims, claimsToMerge) {
-    const merged = { ...baseClaims };
-    for (const [key, mergeInValue] of Object.entries(claimsToMerge)) {
-      const baseValue = merged[key];
-      if (isPlainObject(baseValue) && isPlainObject(mergeInValue)) {
-        merged[key] = deepMergeClaims(baseValue, mergeInValue);
-      } else {
-        merged[key] = mergeInValue;
-      }
-    }
-    return merged;
-  }
-  function buildMergedClaims(claims, clientCapabilities, correlationId = "", claimsToMerge) {
+  function buildMergedClaims(claims, clientCapabilities, correlationId = "", claimsToMerge, brokerRequest) {
     let mergedClaims = claims ? parseClaims(claims, correlationId) : {};
     if (claimsToMerge?.trim()) {
       mergedClaims = deepMergeClaims(mergedClaims, parseClaims(claimsToMerge, correlationId));
@@ -3039,15 +3130,8 @@
         idTokenClaims[key] = value;
       }
     }
-    if (clientCapabilities && clientCapabilities.length > 0) {
-      if (!Object.prototype.hasOwnProperty.call(mergedClaims, ClaimsRequestKeys.ACCESS_TOKEN)) {
-        mergedClaims[ClaimsRequestKeys.ACCESS_TOKEN] = {};
-      }
-      mergedClaims[ClaimsRequestKeys.ACCESS_TOKEN][ClaimsRequestKeys.XMS_CC] = {
-        values: clientCapabilities
-      };
-    }
-    return JSON.stringify(mergedClaims);
+    const serializedClaims = JSON.stringify(mergedClaims);
+    return mergeClientCapabilities(serializedClaims, clientCapabilities, correlationId, brokerRequest) ?? serializedClaims;
   }
   function addUsername(parameters, username) {
     parameters.set(PasswordGrantConstants.username, username);
@@ -3460,7 +3544,7 @@
 
   // node_modules/@azure/msal-common/dist-browser/packageMetadata.mjs
   var name = "@azure/msal-common";
-  var version = "16.18.0";
+  var version = "16.18.1";
 
   // node_modules/@azure/msal-common/dist-browser/error/CacheErrorCodes.mjs
   var CacheErrorCodes_exports = {};
@@ -3687,7 +3771,7 @@
     async saveAccessToken(credential, correlationId, kmsi) {
       let additionalCacheKeyHash;
       if (credential.additionalCacheKeyComponents && Object.keys(credential.additionalCacheKeyComponents).length > 0) {
-        additionalCacheKeyHash = await this.cryptoImpl.hashString(JSON.stringify(credential.additionalCacheKeyComponents));
+        additionalCacheKeyHash = await this.getCacheKeySuffix(credential.additionalCacheKeyComponents);
       }
       const accessTokenFilter = {
         clientId: credential.clientId,
@@ -3695,7 +3779,8 @@
         environment: credential.environment,
         homeAccountId: credential.homeAccountId,
         realm: credential.realm,
-        tokenType: credential.tokenType
+        tokenType: credential.tokenType,
+        additionalCacheKeyComponents: credential.additionalCacheKeyComponents
       };
       const tokenKeys = this.getTokenKeys();
       const currentScopes = ScopeSet.fromString(credential.target, correlationId);
@@ -3716,6 +3801,32 @@
         await this.removeAccessTokenAndTokenBindingKey(key, correlationId, credential.keyId);
       }
       await this.setAccessTokenCredential(credential, correlationId, kmsi, additionalCacheKeyHash);
+    }
+    /** Returns the cache-key suffix for additional credential dimensions. */
+    async getCacheKeySuffix(components) {
+      return this.cryptoImpl.hashString(JSON.stringify(components));
+    }
+    /**
+     * Builds access-token dimensions from semantic request inputs.
+     * Node FMI and client claims retain precedence over the attribute-token fallback.
+     */
+    getAccessTokenCacheKeyComponents(request) {
+      const components = {};
+      if (request.fmiPath) {
+        components.fmi_path = request.fmiPath;
+      }
+      if (request.claimsFromClient && !StringUtils.isEmptyObj(request.claimsFromClient)) {
+        components.client_claims = request.claimsFromClient;
+      }
+      if (Object.keys(components).length) {
+        return components;
+      }
+      const attributeTokens = serializeAttributeTokens(request.attributeTokens);
+      return attributeTokens ? { attribute_tokens: attributeTokens } : void 0;
+    }
+    /** Whether a claims request requires renewal instead of a cache lookup. */
+    hasAdditionalClaims(request) {
+      return !StringUtils.isEmptyObj(request.claims);
     }
     /**
      * Retrieve account entities matching all provided tenant-agnostic filters; if no filter is set, get all account entities in the cache
@@ -4099,10 +4210,7 @@
       const authScheme = request.authenticationScheme || AuthenticationScheme.BEARER;
       const normalizedAuthScheme = authScheme.toLowerCase();
       const credentialType = authScheme && authScheme.toLowerCase() !== AuthenticationScheme.BEARER.toLowerCase() ? CredentialType.ACCESS_TOKEN_WITH_AUTH_SCHEME : CredentialType.ACCESS_TOKEN;
-      const attributeTokenPartition = serializeAttributeTokens(request.attributeTokens);
-      const additionalCacheKeyComponents = attributeTokenPartition ? {
-        attribute_tokens: attributeTokenPartition
-      } : void 0;
+      const additionalCacheKeyComponents = this.getAccessTokenCacheKeyComponents(request);
       const accessTokenFilter = {
         homeAccountId: account.homeAccountId,
         environment: account.environment,
@@ -4111,7 +4219,7 @@
         realm: targetRealm || account.tenantId,
         target: scopes,
         tokenType: authScheme,
-        keyId: authScheme === AuthenticationScheme.SSH ? request.sshKid : normalizedAuthScheme === AuthenticationScheme.DPOP.toLowerCase() ? request.popKid || request.dpopJkt : void 0,
+        keyId: authScheme === AuthenticationScheme.SSH ? request.sshKid : normalizedAuthScheme === AuthenticationScheme.DPOP.toLowerCase() ? request.popKid || request.dpopJkt : normalizedAuthScheme === AuthenticationScheme.POP.toLowerCase() ? request.popKid : void 0,
         additionalCacheKeyComponents
       };
       const accessTokenKeys = tokenKeys && tokenKeys.accessToken || this.getTokenKeys().accessToken;
@@ -4443,6 +4551,7 @@
       }
       switch (normalizedFilterTokenType) {
         case "dpop":
+        case AuthenticationScheme.POP.toLowerCase():
         case AuthenticationScheme.SSH:
           return this.matchKeyBoundAccessToken(entity, filter);
         default:
@@ -5220,7 +5329,7 @@
      * @param serverTokenResponse
      * @param authority
      */
-    async handleServerTokenResponse(serverTokenResponse, authority, reqTimestamp, request, apiId, authCodePayload, userAssertionHash, handlingRefreshTokenResponse, forceCacheRefreshTokenResponse, serverRequestId, additionalCacheKeyComponents) {
+    async handleServerTokenResponse(serverTokenResponse, authority, reqTimestamp, request, apiId, authCodePayload, userAssertionHash, handlingRefreshTokenResponse, forceCacheRefreshTokenResponse, serverRequestId) {
       let idTokenClaims;
       if (serverTokenResponse.id_token) {
         idTokenClaims = extractTokenClaims(serverTokenResponse.id_token || "", this.cryptoObj.base64Decode, request.correlationId);
@@ -5251,10 +5360,7 @@
         }
         serverTokenResponse.token_type = AuthenticationScheme.DPOP;
       }
-      const attributeTokenPartition = serializeAttributeTokens(request.attributeTokens);
-      const cacheKeyComponents = additionalCacheKeyComponents ?? (attributeTokenPartition ? {
-        attribute_tokens: attributeTokenPartition
-      } : void 0);
+      const cacheKeyComponents = this.cacheStorage.getAccessTokenCacheKeyComponents(request);
       const cacheRecord = this.generateCacheRecord(serverTokenResponse, authority, reqTimestamp, request, idTokenClaims, userAssertionHash, authCodePayload, cacheKeyComponents);
       let cacheContext;
       try {
@@ -5577,6 +5683,7 @@
       resourceRequestUri: request.resourceRequestUri,
       shrClaims: request.shrClaims,
       sshKid: request.sshKid,
+      popKid: request.popKid,
       embeddedClientId: request.embeddedClientId || request.extraParameters?.clientId,
       resource: request.resource,
       attributeTokens: serializeAttributeTokens(request.attributeTokens)
@@ -5769,7 +5876,7 @@
   }
 
   // node_modules/@azure/msal-common/dist-browser/client/AuthorizationCodeClient.mjs
-  var AuthorizationCodeClient = class {
+  var AuthorizationCodeClient = class _AuthorizationCodeClient {
     constructor(configuration, performanceClient) {
       this.includeRedirectUri = true;
       this.config = buildClientConfiguration(configuration);
@@ -5979,12 +6086,186 @@
      * @param cloudInstanceHostName - cloud instance host name from authorization code payload
      * @param correlationId - request correlation id
      */
+    isValidBareHostName(hostName) {
+      if (!hostName || hostName.length > 253 || /[\s/\\?#@:%]/.test(hostName) || hostName.startsWith(".") || hostName.endsWith(".")) {
+        return false;
+      }
+      const labels = hostName.split(".");
+      if (labels.length === 0) {
+        return false;
+      }
+      const labelRegex = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+      for (const label of labels) {
+        if (!labelRegex.test(label)) {
+          return false;
+        }
+      }
+      if (/^\d+$/.test(labels[labels.length - 1])) {
+        return false;
+      }
+      return true;
+    }
+    parseKnownAuthorityHost(authority) {
+      const trimmed = authority.trim();
+      if (!trimmed) {
+        return null;
+      }
+      try {
+        const parsed = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+        if (parsed.protocol !== "https:" || parsed.port !== "" && parsed.port !== "443" || parsed.username !== "" || parsed.password !== "") {
+          return null;
+        }
+        const host = parsed.hostname.toLowerCase();
+        return this.isValidBareHostName(host) ? host : null;
+      } catch {
+        return null;
+      }
+    }
+    buildTrustedCloudHosts() {
+      const trustedHosts = new Map(_AuthorizationCodeClient.BUILTIN_TRUSTED_CLOUD_HOSTS);
+      const rawCloudDiscoveryMetadata = this.authority?.options?.cloudDiscoveryMetadata;
+      if (rawCloudDiscoveryMetadata) {
+        try {
+          const parsed = JSON.parse(rawCloudDiscoveryMetadata);
+          if (Array.isArray(parsed?.metadata)) {
+            for (const entry of parsed.metadata) {
+              if (typeof entry?.preferred_network !== "string" || !this.isValidBareHostName(entry.preferred_network)) {
+                continue;
+              }
+              const preferredNetwork = entry.preferred_network.toLowerCase();
+              trustedHosts.set(preferredNetwork, preferredNetwork);
+              if (Array.isArray(entry.aliases)) {
+                for (const alias of entry.aliases) {
+                  if (typeof alias === "string" && this.isValidBareHostName(alias)) {
+                    trustedHosts.set(alias.toLowerCase(), preferredNetwork);
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+        }
+      }
+      let initialAuthorityCloud = null;
+      const rawInitialAuthority = typeof this.authority?.canonicalAuthority === "string" ? this.authority.canonicalAuthority : typeof this.authority?.hostnameAndPort === "string" ? this.authority.hostnameAndPort : "";
+      if (rawInitialAuthority) {
+        const initialHost = this.parseKnownAuthorityHost(rawInitialAuthority);
+        if (initialHost) {
+          if (!trustedHosts.has(initialHost)) {
+            trustedHosts.set(initialHost, initialHost);
+          }
+          initialAuthorityCloud = trustedHosts.get(initialHost) ?? initialHost;
+        }
+      }
+      const knownAuthorities = this.authority?.options?.knownAuthorities;
+      if (Array.isArray(knownAuthorities)) {
+        for (const knownAuthority of knownAuthorities) {
+          if (typeof knownAuthority !== "string") {
+            continue;
+          }
+          const knownHost = this.parseKnownAuthorityHost(knownAuthority);
+          if (knownHost && !trustedHosts.has(knownHost)) {
+            const mappedCloud = this.resolveTrustedCloud(knownHost, trustedHosts, initialAuthorityCloud) ?? knownHost;
+            trustedHosts.set(knownHost, mappedCloud);
+          }
+        }
+      }
+      return { trustedHosts, initialAuthorityCloud };
+    }
+    createStagingCacheManager() {
+      const baseCacheManager = this.cacheManager;
+      let committed = false;
+      const stagedWrites = [];
+      const cacheManager = Object.assign(Object.create(baseCacheManager), {
+        getAuthorityMetadataByAlias(host, correlationId) {
+          const existing = baseCacheManager.getAuthorityMetadataByAlias(host, correlationId);
+          if (!existing || committed) {
+            return existing;
+          }
+          return {
+            ...existing,
+            aliases: Array.isArray(existing.aliases) ? [...existing.aliases] : []
+          };
+        },
+        generateAuthorityMetadataCacheKey(authority) {
+          return baseCacheManager.generateAuthorityMetadataCacheKey(authority);
+        },
+        setAuthorityMetadata(key, entity, correlationId) {
+          if (committed) {
+            baseCacheManager.setAuthorityMetadata(key, entity, correlationId);
+            return;
+          }
+          stagedWrites.push({ key, entity, correlationId });
+        }
+      });
+      return {
+        cacheManager,
+        commit: () => {
+          committed = true;
+          for (const write of stagedWrites) {
+            baseCacheManager.setAuthorityMetadata(write.key, write.entity, write.correlationId);
+          }
+          stagedWrites.length = 0;
+        }
+      };
+    }
+    resolveTrustedCloud(host, trustedHosts, initialAuthorityCloud) {
+      const mapped = trustedHosts.get(host);
+      if (mapped) {
+        return mapped;
+      }
+      if (initialAuthorityCloud && typeof this.authority?.discoveryComplete === "function" && this.authority.discoveryComplete() && typeof this.authority?.isAlias === "function" && this.authority.isAlias(host)) {
+        return initialAuthorityCloud;
+      }
+      return void 0;
+    }
     async updateTokenEndpointAuthority(cloudInstanceHostName, correlationId) {
-      const cloudInstanceAuthorityUri = `https://${cloudInstanceHostName}/${this.authority.tenant}/`;
-      const cloudInstanceAuthority = await createDiscoveredInstance(cloudInstanceAuthorityUri, this.networkClient, this.cacheManager, this.authority.options, this.logger, correlationId, this.performanceClient);
+      if (!this.isValidBareHostName(cloudInstanceHostName) || typeof URL !== "function") {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      const normalizedHostName = cloudInstanceHostName.toLowerCase();
+      const { trustedHosts, initialAuthorityCloud } = this.buildTrustedCloudHosts();
+      const expectedCloud = this.resolveTrustedCloud(normalizedHostName, trustedHosts, initialAuthorityCloud);
+      if (!expectedCloud) {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      const cloudInstanceAuthorityUri = `https://${normalizedHostName}/${this.authority.tenant}/`;
+      let parsedHostName;
+      try {
+        parsedHostName = new URL(cloudInstanceAuthorityUri).hostname.toLowerCase();
+      } catch {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      if (parsedHostName !== normalizedHostName) {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      const stagingCache = this.createStagingCacheManager();
+      const cloudInstanceAuthority = await createDiscoveredInstance(cloudInstanceAuthorityUri, this.networkClient, stagingCache.cacheManager, this.authority.options, this.logger, correlationId, this.performanceClient);
+      let resolvedTokenEndpointUrl;
+      try {
+        resolvedTokenEndpointUrl = new URL(cloudInstanceAuthority.tokenEndpoint);
+      } catch {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      const resolvedTokenHost = resolvedTokenEndpointUrl.hostname.toLowerCase();
+      const resolvedCloud = this.resolveTrustedCloud(resolvedTokenHost, trustedHosts, initialAuthorityCloud);
+      if (resolvedTokenEndpointUrl.protocol !== "https:" || resolvedTokenEndpointUrl.port !== "" && resolvedTokenEndpointUrl.port !== "443" || resolvedTokenEndpointUrl.username !== "" || resolvedTokenEndpointUrl.password !== "" || !resolvedCloud || resolvedCloud !== expectedCloud) {
+        throw createClientAuthError(endpointResolutionError, correlationId);
+      }
+      stagingCache.commit();
       this.authority = cloudInstanceAuthority;
     }
   };
+  AuthorizationCodeClient.BUILTIN_TRUSTED_CLOUD_HOSTS = new Map(InstanceDiscoveryMetadata.metadata.flatMap((entry) => {
+    const preferredNetwork = entry.preferred_network.toLowerCase();
+    const entries = [
+      [preferredNetwork, preferredNetwork]
+    ];
+    for (const alias of entry.aliases) {
+      entries.push([alias.toLowerCase(), preferredNetwork]);
+    }
+    return entries;
+  }));
 
   // node_modules/@azure/msal-common/dist-browser/protocol/Authorize.mjs
   var Authorize_exports = {};
@@ -6083,7 +6364,7 @@
     if (request.embeddedClientId) {
       addBrokerParameters(parameters, authOptions.clientId, authOptions.redirectUri);
     }
-    addClaims(parameters, request.correlationId, request.claims, authOptions.clientCapabilities, request.skipBrokerClaims);
+    addClaims(parameters, request.correlationId, request.claims, authOptions.clientCapabilities, request.skipBrokerClaims, void 0, request);
     if (authOptions.instanceAware && (!request.extraQueryParameters || !Object.keys(request.extraQueryParameters).includes(INSTANCE_AWARE))) {
       addInstanceAware(parameters);
     }
@@ -6609,7 +6890,8 @@
      */
     async acquireCachedToken(request) {
       let lastCacheOutcome = CacheOutcome.NOT_APPLICABLE;
-      if (request.forceRefresh || !StringUtils.isEmptyObj(request.claims)) {
+      if (request.forceRefresh || this.cacheManager.hasAdditionalClaims(request) || // Preserve broker renewal for nonempty claims, including ID-token claims.
+      request.embeddedClientId && !StringUtils.isEmptyObj(request.claims)) {
         this.setCacheOutcome(CacheOutcome.FORCE_REFRESH_OR_CLAIMS, request.correlationId);
         throw createClientAuthError(tokenRefreshRequired, request.correlationId);
       }
@@ -8365,8 +8647,8 @@
   var PREFIX = "msal";
   var BROWSER_PREFIX = "browser";
   var CACHE_KEY_SEPARATOR2 = "|";
-  var CREDENTIAL_SCHEMA_VERSION = 3;
-  var ACCOUNT_SCHEMA_VERSION = 3;
+  var CREDENTIAL_SCHEMA_VERSION = 4;
+  var ACCOUNT_SCHEMA_VERSION = 4;
   var LOG_LEVEL_CACHE_KEY = `${PREFIX}.${BROWSER_PREFIX}.log.level`;
   var LOG_PII_CACHE_KEY = `${PREFIX}.${BROWSER_PREFIX}.log.pii`;
   var BROWSER_PERF_ENABLED_KEY = `${PREFIX}.${BROWSER_PREFIX}.performance.enabled`;
@@ -8872,7 +9154,7 @@
 
   // node_modules/@azure/msal-browser/dist/packageMetadata.mjs
   var name2 = "@azure/msal-browser";
-  var version2 = "5.31.2";
+  var version2 = "5.32.0";
 
   // node_modules/@azure/msal-browser/dist/utils/Helpers.mjs
   function removeElementFromArray(array, element) {
@@ -8933,7 +9215,7 @@
       }
       const kmsiMap = this.getKMSIValues();
       for (let i = 0; i < CREDENTIAL_SCHEMA_VERSION; i++) {
-        await this.migrateAccessTokens(i, kmsiMap, correlationId);
+        await this.migrateAccessTokens(i, correlationId);
         await this.migrateRefreshTokens(i, kmsiMap, correlationId);
       }
       accountKeys = getAccountKeys(this.browserStorage);
@@ -9167,18 +9449,19 @@
       this.setAccountKeys(currentAccountKeys, correlationId);
     }
     /**
-     * Migrates access tokens from old cache schema to current schema
+     * Cleans expired old-schema access tokens, retaining valid entries only for older readers.
+     * Migration to schema4 deliberately renews access tokens because their original
+     * capabilities cannot be recovered safely. Future schema upgrades may migrate
+     * access tokens when their changes permit it.
      * @param credentialSchema
-     * @param kmsiMap
      * @param correlationId
      * @returns
      */
-    async migrateAccessTokens(credentialSchema, kmsiMap, correlationId) {
+    async migrateAccessTokens(credentialSchema, correlationId) {
       const credentialKeysToMigrate = getTokenKeys(this.clientId, this.browserStorage, credentialSchema);
       if (credentialKeysToMigrate.accessToken.length === 0) {
         return;
       }
-      const currentCredentialKeys = getTokenKeys(this.clientId, this.browserStorage, CREDENTIAL_SCHEMA_VERSION);
       for (const accessTokenKey of [...credentialKeysToMigrate.accessToken]) {
         this.performanceClient.incrementFields({ oldATCount: 1 }, correlationId);
         const result = await this.updateOldEntry(accessTokenKey, correlationId);
@@ -9201,26 +9484,9 @@
           removeElementFromArray(credentialKeysToMigrate.accessToken, accessTokenKey);
           continue;
         }
-        if (!(oldSchemaData.homeAccountId in kmsiMap)) {
-          this.performanceClient.incrementFields({ skipATMigrateCount: 1 }, correlationId);
-          continue;
-        }
-        const newKey = this.generateCredentialKey(oldSchemaData);
-        const kmsi = kmsiMap[oldSchemaData.homeAccountId];
-        if (!currentCredentialKeys.accessToken.includes(newKey)) {
-          await this.setUserData(newKey, JSON.stringify(oldSchemaData), correlationId, oldSchemaData.lastUpdatedAt, kmsi);
-          this.performanceClient.incrementFields({ migratedATCount: 1 }, correlationId);
-          currentCredentialKeys.accessToken.push(newKey);
-        } else {
-          const currentToken = this.getAccessTokenCredential(newKey, correlationId);
-          if (!currentToken || oldSchemaData.lastUpdatedAt > currentToken.lastUpdatedAt) {
-            await this.setUserData(newKey, JSON.stringify(oldSchemaData), correlationId, oldSchemaData.lastUpdatedAt, kmsi);
-            this.performanceClient.incrementFields({ migratedATCount: 1 }, correlationId);
-          }
-        }
+        this.performanceClient.incrementFields({ skipATMigrateCount: 1 }, correlationId);
       }
       this.setTokenKeys(credentialKeysToMigrate, correlationId, credentialSchema);
-      this.setTokenKeys(currentCredentialKeys, correlationId);
     }
     /**
      * Migrates refresh tokens from old cache schema to current schema
@@ -9661,6 +9927,21 @@
       }
       this.logger.trace("1o81rl", correlationId);
       return parsedAccessToken;
+    }
+    /** Includes effective capabilities only in browser access-token partitions. */
+    getAccessTokenCacheKeyComponents(request) {
+      return CacheHelpers_exports.getAccessTokenCacheKeyComponents(request);
+    }
+    /** Browser caches can reuse tokens for capability-only claims. */
+    hasAdditionalClaims(request) {
+      return ClaimsUtils_exports.hasAdditionalClaims(request.claims, request.correlationId);
+    }
+    /** Keeps non-browser NAA memory keys independent of cryptographic APIs. */
+    async getCacheKeySuffix(components) {
+      if (this.browserStorage instanceof MemoryStorage && (this.cryptoImpl === DEFAULT_CRYPTO_IMPLEMENTATION || typeof window === "undefined" || !window.crypto?.subtle || typeof TextEncoder === "undefined")) {
+        return JSON.stringify(components).split("").map((character) => character.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+      }
+      return super.getCacheKeySuffix(components);
     }
     /**
      * Set accessToken credential to the platform cache
@@ -10167,7 +10448,11 @@
         result.tokenType,
         void 0,
         // userAssertionHash
-        request.sshKid
+        request.sshKid,
+        CacheHelpers_exports.getAccessTokenCacheKeyComponents({
+          ...request,
+          correlationId: request.correlationId || result.correlationId
+        })
       );
       if (request.resource) {
         accessTokenEntity.resource = request.resource;
@@ -10462,7 +10747,7 @@
     };
     const resolvedAuthority = requestAuthority || config.auth.authority;
     const resolvedInstanceAware = instanceAwareEQ?.length ? instanceAwareEQ === "true" : config.auth.instanceAware;
-    const userAuthority = account && resolvedInstanceAware ? config.auth.authority.replace(UrlString.getDomainFromUrl(resolvedAuthority, correlationId), account.environment) : resolvedAuthority;
+    const userAuthority = account && resolvedInstanceAware ? resolvedAuthority.replace(UrlString.getDomainFromUrl(resolvedAuthority, correlationId), account.environment) : resolvedAuthority;
     const builtAuthority = Authority.generateAuthority(userAuthority, requestAzureCloudOptions || config.auth.azureCloudOptions);
     const discoveredAuthority = await invokeAsync(AuthorityFactory_exports.createDiscoveredInstance, AuthorityFactoryCreateDiscoveredInstance, logger, performanceClient, correlationId)(builtAuthority, config.system.networkClient, browserStorage, authorityOptions, logger, correlationId, performanceClient);
     if (account && !discoveredAuthority.isAlias(account.environment)) {
@@ -10558,6 +10843,7 @@
     const scopes = [...request && request.scopes || []];
     const validatedRequest = {
       ...request,
+      claims: ClaimsUtils_exports.mergeClientCapabilities(request.claims, config.auth.clientCapabilities, correlationId, request),
       correlationId: request.correlationId,
       authority,
       scopes
@@ -10615,7 +10901,12 @@
         return false;
       }
       let current = win;
+      const visited = /* @__PURE__ */ new Set();
       while (current !== current.parent) {
+        if (visited.has(current)) {
+          return false;
+        }
+        visited.add(current);
         current = current.parent;
         void current.location.href;
       }
@@ -10626,16 +10917,25 @@
   }
   function topOpenerIsSameOriginOrAbsent(win) {
     try {
-      const top = win.top;
-      if (!top) {
-        return false;
+      let current = win;
+      const visited = /* @__PURE__ */ new Set();
+      while (!visited.has(current)) {
+        visited.add(current);
+        if (!allAncestorsSameOrigin(current)) {
+          return false;
+        }
+        const top = current.top;
+        if (!top) {
+          return false;
+        }
+        const opener = top.opener;
+        if (!opener) {
+          return true;
+        }
+        void opener.location.href;
+        current = opener;
       }
-      const opener = top.opener;
-      if (!opener || opener === top) {
-        return true;
-      }
-      void opener.location.href;
-      return true;
+      return false;
     } catch {
       return false;
     }
@@ -11229,7 +11529,11 @@
       this.accountId = accountId;
       this.platformAuthProvider = provider;
       this.nativeStorageManager = nativeStorageImpl;
-      this.silentCacheClient = new SilentCacheClient(config, this.nativeStorageManager, browserCrypto, logger, eventHandler, navigationClient, performanceClient, correlationId, provider, this.tokenBindingKeyManager, browserStorage);
+      this.silentCacheClient = new SilentCacheClient({
+        ...config,
+        // Broker requests already carry their effective capabilities.
+        auth: { ...config.auth, clientCapabilities: [] }
+      }, this.nativeStorageManager, browserCrypto, logger, eventHandler, navigationClient, performanceClient, correlationId, provider, this.tokenBindingKeyManager, browserStorage);
       const extensionName = this.platformAuthProvider.getExtensionName();
       this.skus = ServerTelemetryManager.makeExtraSkuString({
         libraryName: BrowserConstants.MSAL_SKU,
@@ -11353,6 +11657,7 @@
         correlationId: this.correlationId,
         scopes: ScopeSet.fromString(request.scope, this.correlationId).asArray(),
         account: cachedAccount,
+        claims: request.claims,
         forceRefresh: false,
         ...this.createSilentCacheTokenBindingParameters(request),
         resource: request.extraParameters?.resource
@@ -11736,8 +12041,7 @@
       const expiresIn = request.tokenType === Constants_exports.AuthenticationScheme.POP ? Constants_exports.SHR_NONCE_VALIDITY : (typeof response.expires_in === "string" ? parseInt(response.expires_in, 10) : response.expires_in) || 0;
       const tokenExpirationSeconds = reqTimestamp + expiresIn;
       const responseScopes = this.generateScopes(response.scope, request.scope);
-      const additionalCacheKeyComponents = request.attributeTokens ? { attribute_tokens: request.attributeTokens } : void 0;
-      const cachedAccessToken = CacheHelpers_exports.createAccessTokenEntity(homeAccountIdentifier, environment, response.access_token, request.clientId, idTokenClaims.tid || tenantId, responseScopes.printScopes(), tokenExpirationSeconds, 0, base64Decode, request.correlationId, void 0, this.isDpopBrokerRequest(request) ? Constants_exports.AuthenticationScheme.DPOP : request.tokenType, void 0, request.keyId, additionalCacheKeyComponents);
+      const cachedAccessToken = CacheHelpers_exports.createAccessTokenEntity(homeAccountIdentifier, environment, response.access_token, request.clientId, idTokenClaims.tid || tenantId, responseScopes.printScopes(), tokenExpirationSeconds, 0, base64Decode, request.correlationId, void 0, this.isDpopBrokerRequest(request) ? Constants_exports.AuthenticationScheme.DPOP : request.tokenType, void 0, request.keyId, CacheHelpers_exports.getAccessTokenCacheKeyComponents(request));
       if (request.extraParameters?.resource) {
         cachedAccessToken.resource = request.extraParameters.resource;
       }
@@ -11807,11 +12111,10 @@
     async initializePlatformRequest(request) {
       this.logger.trace("1xdm2a", this.correlationId);
       const canonicalAuthority = await this.getCanonicalAuthority(request);
-      const configClaims = request.skipBrokerClaims && !!request.embeddedClientId ? void 0 : this.config.auth.clientCapabilities;
       const { scopes, claims } = request;
       const dpopNonce = request.authenticationScheme === Constants_exports.AuthenticationScheme.DPOP && request.resourceRequestUri ? this.browserStorage.getDpopNonce(request.resourceRequestUri, this.correlationId) : void 0;
       const scopeSet = new ScopeSet([...scopes || [], ...Constants_exports.OIDC_DEFAULT_SCOPES], this.correlationId);
-      const mergedClaims = RequestParameterBuilder_exports.buildMergedClaims(claims, configClaims?.length ? configClaims : void 0);
+      const mergedClaims = RequestParameterBuilder_exports.buildMergedClaims(claims, this.config.auth.clientCapabilities, this.correlationId, void 0, request);
       const hasAttributeTokens = !!request.attributeTokens?.length;
       this.performanceClient?.addFields({
         hasAttributeTokens
@@ -12760,7 +13063,7 @@
       redirectNavigationTimeout: DEFAULT_REDIRECT_TIMEOUT_MS,
       allowRedirectInIframe: false,
       navigatePopups: true,
-      allowPlatformBroker: false,
+      allowPlatformBroker: userInputSystem?.protocolMode !== ProtocolMode.OIDC,
       nativeBrokerHandshakeTimeout: userInputSystem?.nativeBrokerHandshakeTimeout || DEFAULT_NATIVE_BROKER_HANDSHAKE_TIMEOUT_MS,
       protocolMode: ProtocolMode.AAD,
       serverTelemetryEnabled: false,
@@ -12769,6 +13072,7 @@
     const providedSystemOptions = {
       ...DEFAULT_BROWSER_SYSTEM_OPTIONS,
       ...userInputSystem,
+      allowPlatformBroker: userInputSystem?.allowPlatformBroker ?? DEFAULT_BROWSER_SYSTEM_OPTIONS.allowPlatformBroker,
       loggerOptions: userInputSystem?.loggerOptions || DEFAULT_LOGGER_OPTIONS
     };
     const DEFAULT_TELEMETRY_OPTIONS2 = {
@@ -13827,20 +14131,12 @@
       return ProtocolUtils_exports.parseRequestState(base64Decode, state, correlationId).libraryState.id;
     }
     /**
-     * Asserts `pocd=1` for the relay flow. Direct popups also require the
-     * environment of a delegated opening window to pass the origin check.
-     *
-     * With a relay the IdP window is a grandchild popup, which an untrusted
-     * ancestor cannot reach by name — so the topology satisfies the check by
-     * construction. The current window is framed and would otherwise compute
-     * `0`. Without a delegated parent, the standard app check remains unchanged.
+     * Delegated opening windows must pass the same origin check as the app.
+     * A relay does not establish isolation from untrusted openers or ancestors.
      *
      * @param popupWindowParent Window that opens the popup.
      */
     getPopupOriginCheckDone(popupWindowParent) {
-      if (this.config.auth.popupRelayUri) {
-        return true;
-      }
       if (popupWindowParent !== window) {
         return computePocd(this.config) === 1 && computePocd(this.config, popupWindowParent) === 1;
       }
@@ -15609,17 +15905,21 @@
      * @param request
      * @returns
      */
-    async hydrateCache(result, request) {
+    async hydrateCache(result, baseRequest) {
       this.logger.verbose("16jycr", result.correlationId);
+      const request = {
+        ...baseRequest,
+        claims: ClaimsUtils_exports.mergeClientCapabilities(baseRequest.claims, this.config.auth.clientCapabilities, result.correlationId, baseRequest)
+      };
       const accountEntity = AccountEntityUtils_exports.createAccountEntityFromAccountInfo(result.account, result.cloudGraphHostName, result.msGraphHost);
       await this.browserStorage.setAccount(accountEntity, result.correlationId, AuthToken_exports.isKmsi(result.idTokenClaims), ApiId.hydrateCache);
       if (result.fromPlatformBroker) {
         this.logger.verbose("1i5atf", result.correlationId);
         const idTokenEntity = CacheHelpers_exports.createIdTokenEntity(result.account.homeAccountId, result.account.environment, result.idToken, this.config.auth.clientId, result.tenantId);
-        const attributeTokenPartition = CacheHelpers_exports.serializeAttributeTokens(request.attributeTokens);
-        const additionalCacheKeyComponents = attributeTokenPartition ? {
-          attribute_tokens: attributeTokenPartition
-        } : void 0;
+        const additionalCacheKeyComponents = CacheHelpers_exports.getAccessTokenCacheKeyComponents({
+          ...request,
+          correlationId: result.correlationId
+        });
         const accessTokenEntity = CacheHelpers_exports.createAccessTokenEntity(
           result.account.homeAccountId,
           result.account.environment,
@@ -15954,7 +16254,10 @@
      */
     async acquireTokenSilentDeduped(request, account, correlationId) {
       const preparedRequest = resolveSilentRequestPreparation({
-        request,
+        request: {
+          ...request,
+          claims: ClaimsUtils_exports.mergeClientCapabilities(request.claims, this.config.auth.clientCapabilities, correlationId, request)
+        },
         account,
         correlationId,
         config: this.config
@@ -16617,12 +16920,11 @@
      * @returns
      */
     ensureValidRequest(request) {
-      if (request?.correlationId) {
-        return request;
-      }
+      const correlationId = request?.correlationId || this.browserCrypto.createNewGuid();
       return {
         ...request,
-        correlationId: this.browserCrypto.createNewGuid()
+        correlationId,
+        claims: ClaimsUtils_exports.mergeClientCapabilities(request?.claims, this.config.auth.clientCapabilities, correlationId)
       };
     }
     /**
@@ -16746,7 +17048,7 @@
         nestedAppAuthRequest: true,
         bridgeType: "NAA"
       });
-      if (request.claims) {
+      if (ClaimsUtils_exports.hasAdditionalClaims(request.claims, request.correlationId)) {
         this.logger.verbose("11t57w", correlationId);
         return null;
       }
@@ -16985,7 +17287,7 @@
       this.logger.verbose("16jycr", result.correlationId);
       const accountEntity = AccountEntityUtils_exports.createAccountEntityFromAccountInfo(result.account, result.cloudGraphHostName, result.msGraphHost);
       await this.browserStorage.setAccount(accountEntity, result.correlationId, AuthToken_exports.isKmsi(result.idTokenClaims), ApiId.hydrateCache);
-      return this.browserStorage.hydrateCache(result, request);
+      return this.browserStorage.hydrateCache(result, this.ensureValidRequest(request));
     }
   };
 
@@ -17135,8 +17437,17 @@
         requestId: message.requestId,
         type: message.method
       };
+      const bridge = window.nestedAppAuthBridge;
+      let unsubscribe;
       return _BridgeProxy.pendingRegistry.sendAndAwait(correlationKey, () => {
-        window.nestedAppAuthBridge.postMessage(JSON.stringify(message));
+        unsubscribe = bridge.subscribeConnectionState?.(({ state, error }) => {
+          if (state === "disconnected" || state === "disposed") {
+            _BridgeProxy.pendingRegistry.reject(message.requestId, error ?? new Error(`NAA bridge is ${state}.`));
+          }
+        });
+        bridge.postMessage(JSON.stringify(message));
+      }).finally(() => {
+        unsubscribe?.();
       });
     }
     static validateBridgeResultOrThrow(input) {
@@ -17649,22 +17960,22 @@
       {
         city: "Chantilly",
         state: "VA",
-        address: "14155 Sullyfield Circle, Suite H, Chantilly, VA 20151"
-      },
-      {
-        city: "Washington",
-        state: "DC",
-        address: "100 M Street SE, Suite 600, Washington, DC 20003"
-      },
-      {
-        city: "Upper Marlboro",
-        state: "MD",
-        address: "1001 Prince George\u2019s Blvd, Suite 800, Upper Marlboro, MD 20774"
+        address: "Chantilly, VA"
       },
       {
         city: "Hampton",
         state: "VA",
-        address: "2024 Exploration Way, Hampton, VA 23666"
+        address: "Hampton Roads, VA"
+      },
+      {
+        city: "Upper Marlboro",
+        state: "MD",
+        address: "Upper Marlboro, MD"
+      },
+      {
+        city: "Washington",
+        state: "DC",
+        address: "Washington, DC"
       }
     ],
     confidentiality: "Confidential: For intended recipient only, if received in error delete and notify the sender"
@@ -17829,7 +18140,7 @@
     }
     return offices.map(function(office) {
       return escapeHtml(office.address);
-    }).join("<br>");
+    }).join(" | ");
   }
   function buildSignature(profile) {
     const employeeName = escapeHtml(profile.displayName);
@@ -17992,6 +18303,7 @@
 @azure/msal-common/dist-browser/telemetry/performance/PerformanceEvents.mjs:
 @azure/msal-common/dist-browser/utils/FunctionWrappers.mjs:
 @azure/msal-common/dist-browser/authority/RegionDiscovery.mjs:
+@azure/msal-common/dist-browser/request/ClaimsUtils.mjs:
 @azure/msal-common/dist-browser/utils/TimeUtils.mjs:
 @azure/msal-common/dist-browser/cache/utils/CacheHelpers.mjs:
 @azure/msal-common/dist-browser/authority/Authority.mjs:
@@ -18036,7 +18348,7 @@
 @azure/msal-common/dist-browser/network/INetworkModule.mjs:
 @azure/msal-common/dist-browser/request/BaseAuthRequest.mjs:
 @azure/msal-common/dist-browser/index-browser.mjs:
-  (*! @azure/msal-common v16.18.0 2026-12-02 *)
+  (*! @azure/msal-common v16.18.1 2026-12-18 *)
 
 @azure/msal-browser/dist/telemetry/BrowserPerformanceEvents.mjs:
 @azure/msal-browser/dist/error/BrowserAuthError.mjs:
@@ -18116,5 +18428,5 @@
 @azure/msal-browser/dist/utils/IframeMonitor.mjs:
 @azure/msal-browser/dist/app/PublicClientApplication.mjs:
 @azure/msal-browser/dist/index.mjs:
-  (*! @azure/msal-browser v5.31.2 2026-12-11 *)
+  (*! @azure/msal-browser v5.32.0 2026-12-18 *)
 */
